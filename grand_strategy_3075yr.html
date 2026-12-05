@@ -913,6 +913,13 @@
       else if (list.length) { state.selectedIso = list[0].iso; cSel.value = state.selectedIso; }
     }
 
+    function softTintHex(hex, wWhite = 0.56) {
+      if (!hex || hex[0] !== "#" || hex.length < 7) return "#CBD5E1";
+      const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+      const mix = v => Math.round(v * (1 - wWhite) + 241 * wWhite).toString(16).padStart(2, "0");
+      return `#${mix(r)}${mix(g)}${mix(b)}`;
+    }
+
     function buildDiscreteScale(items) {
       const n = Math.max(items.length, 2);
       const scale = [], idxMap = {}, colMap = {};
@@ -921,7 +928,7 @@
         colMap[id] = col;
         scale.push([i / n, col], [(i + 1) / n, col]);
       });
-      return { idxMap, colMap, scale, zmax: n - 1 };
+      return { idxMap, colMap, scale, zmax: n };
     }
 
     function rankMapFor(prop, yIdx) {
@@ -990,7 +997,7 @@
           const { pid } = polityAt(c, yr);
           if (!seen.has(pid)) {
             let col = (DATA.polities[pid] && DATA.polities[pid].color) || "#94A3B8";
-            if (pid.startsWith("LOC_")) col = "#CBD5E1";
+            if (pid.startsWith("LOC_")) col = softTintHex(SUB_BY_ID[c.sub] && SUB_BY_ID[c.sub].color, 0.56);
             if (pid.startsWith("SOV_")) col = samplePerceptualHex(c.sh[yIdx]);
             seen.set(pid, col);
           }
@@ -1029,6 +1036,8 @@
       const rkSpy = rankMapFor("spy", yIdx);
 
       let vnmCurrentHex = "#DC2626";
+      let vnmZv = 0;
+      let vnmHoverHtml = "";
       const polyCountries = [];
 
       DATA.countries.forEach(c => {
@@ -1055,7 +1064,7 @@
         else if (mode === "country_pop") { zv = Math.log10(Math.max(pop, 0.05)); hexCol = sampleScaleHex(PERCEPTUAL_HEX, (zv - zmin) / (zmax - zmin)); }
         else if (mode === "country_mult") { zv = Math.min(4.5, Math.max(0.25, mult)); hexCol = sampleScaleHex(PERCEPTUAL_HEX, (zv - 0.25) / 4.25); }
 
-        if (c.iso === "VNM") vnmCurrentHex = hexCol;
+        if (c.iso === "VNM") { vnmCurrentHex = hexCol; vnmZv = zv; }
 
         const extraVn = c.iso === "VNM" ? `<br><b>Maritime Sovereignty:</b> GeoJSON includes Quần đảo Hoàng Sa & Trường Sa` : "";
         const hoverHtml =
@@ -1065,6 +1074,7 @@
           `<b>🕊️ Soft Power:</b> ${soft.toFixed(2)}% (#${rkSoft[c.iso]}) · <b>🕵️ Spycraft:</b> ${spy.toFixed(1)}/100 (#${rkSpy[c.iso]})<br>` +
           `<b>💀 Era War Deaths:</b> ${fmtDeaths(vd)} · <b>People:</b> ${fmtPop(pop)} (${popSh.toFixed(2)}% world)<br>` +
           `<b>Dominant Religion:</b> ${rMeta.name} (~${relPct}%)` + extraVn;
+        if (c.iso === "VNM") vnmHoverHtml = hoverHtml;
 
         if (DATA.microCoords[c.iso]) {
           const [mlon, mlat] = DATA.microCoords[c.iso];
@@ -1109,18 +1119,29 @@
         }
       ];
 
-      // Layer 2a: GeoJSON Reef/Archipelago Sovereignty Outlines for Vietnam's Hoàng Sa & Trường Sa!
-      const ringLons = [], ringLats = [];
-      DATA.vnmRings.forEach(ring => {
-        ring.forEach(pt => { ringLons.push(pt[0]); ringLats.push(pt[1]); });
-        ringLons.push(null); ringLats.push(null);
-      });
-      traces.push({
-        type: "scattergeo", mode: "lines",
-        lon: ringLons, lat: ringLats,
-        line: { color: "#DC2626", width: state.mapZoom === "vietnam" ? 1.8 : 0.9 },
-        hoverinfo: "skip", showlegend: false
-      });
+      // Layer 2a: Clockwise d3-geo Sovereign Choropleth Polygons + Outlines for Vietnam's Hoàng Sa & Trường Sa!
+      if (DATA.vnmRings && DATA.vnmRings.length) {
+        traces.push({
+          type: "choropleth",
+          locationmode: "geojson-id",
+          geojson: {
+            type: "FeatureCollection",
+            features: [{
+              type: "Feature",
+              id: "VNM_ISLANDS",
+              geometry: { type: "MultiPolygon", coordinates: DATA.vnmRings.map(r => [r]) }
+            }]
+          },
+          locations: ["VNM_ISLANDS"],
+          featureidkey: "id",
+          z: [vnmZv],
+          customdata: ["VNM"],
+          text: [vnmHoverHtml],
+          hoverinfo: "text",
+          colorscale, zmin, zmax, showscale: false,
+          marker: { line: { color: state.selectedIso === "VNM" ? "#0F172A" : "#DC2626", width: state.mapZoom === "vietnam" ? 1.8 : 1.0 } }
+        });
+      }
 
       // Layer 2: Explicit Vietnam Hoàng Sa & Trường Sa Sovereignty Connectors + Island Clusters
       const vnmC = C_BY_ISO["VNM"];
